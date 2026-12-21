@@ -4,6 +4,8 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25484058.svg)](https://doi.org/10.5281/zenodo.25484058)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+**Live demo:** https://iiankitsingh.github.io/agent-cost-guard/ — paste your context, see cost per model, set a budget cap. No install.
+
 **Estimate and cap AI agent token cost before you run.**
 
 Agent runs fail quietly on cost. A bloated system prompt, a 4,000-line
@@ -93,7 +95,8 @@ Budget check (claude-sonnet): $2.4080 vs $2.0000 cap — OVER BUDGET
 
 ## Web demo
 
-Open `index.html` in any browser. Paste context, set runs and budget,
+Try it live: https://iiankitsingh.github.io/agent-cost-guard/
+Or open `index.html` in any browser for the same demo offline. Paste context, set runs and budget,
 see costs update live. Same logic as the CLI, fully client-side.
 
 
