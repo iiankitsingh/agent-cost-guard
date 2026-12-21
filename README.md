@@ -1,5 +1,9 @@
 # Agent Cost Guard
 
+[![Tests](https://github.com/iiankitsingh/agent-cost-guard/actions/workflows/tests.yml/badge.svg)](https://github.com/iiankitsingh/agent-cost-guard/actions/workflows/tests.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25484058.svg)](https://doi.org/10.5281/zenodo.25484058)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 **Estimate and cap AI agent token cost before you run.**
 
 Agent runs fail quietly on cost. A bloated system prompt, a 4,000-line
@@ -106,6 +110,14 @@ tokenizer; they are meant for guardrails, not invoices.
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Contributing
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+Price-table updates especially need a source link and the date checked.
+
+If Agent Cost Guard saves you from one surprise agent bill, a star helps
+other builders find it.
 
 ## Roadmap
 

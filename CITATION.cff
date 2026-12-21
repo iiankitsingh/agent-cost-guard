@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use Agent Cost Guard, please cite it as below."
+title: "Agent Cost Guard: Estimate and cap AI agent token cost before a run"
+type: software
+authors:
+  - family-names: "Singh"
+    given-names: "Ankit"
+    orcid: "https://orcid.org/0009-0004-6707-3666"
+version: "0.1.0"
+date-released: "2026-12-21"
+doi: "10.5281/zenodo.25484058"
+repository-code: "https://github.com/iiankitsingh/agent-cost-guard"
+license: "MIT"
+abstract: "A zero-dependency CLI and web demo that estimates AI agent token cost before a run, compares models from an editable price table, and fails fast when a budget cap is crossed."
+keywords:
+  - ai-agents
+  - llm
+  - token-cost
+  - cost-optimization
+  - guardrails
