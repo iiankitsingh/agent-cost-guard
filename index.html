@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Cost Guard — estimate AI agent token cost before you run</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  textarea { width: 100%; height: 180px; padding: .6rem; font-family: monospace; }
+  label { display: inline-block; margin: .6rem 1rem .6rem 0; }
+  input { width: 7rem; padding: .3rem; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: .4rem .8rem; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .over { color: #b00020; font-weight: bold; }
+  .within { color: #0a7d2c; font-weight: bold; }
+  footer { color: #666; font-size: .9rem; margin-top: 2rem; }
+</style>
+</head>
+<body>
+<h1>Agent Cost Guard</h1>
+<p>Paste your prompt, system instructions, or tool output. Get a token estimate,
+cost per model, and a budget check — before the agent run burns money.</p>
+
+<textarea id="text" placeholder="Paste prompt / context / tool output here..."></textarea>
+<div>
+  <label>Expected output tokens <input id="outputTokens" type="number" value="500" min="0"></label>
+  <label>Runs <input id="runs" type="number" value="1" min="1"></label>
+  <label>Budget cap (USD) <input id="budget" type="number" value="1.00" min="0" step="0.01"></label>
+</div>
+<div id="stats"></div>
+<div id="results"></div>
+<div id="suggestions"></div>
+
+<footer>Prices are editable examples (reviewed 2026-12-21), not live pricing.
+Check your provider's pricing page. Token estimate: chars/4 heuristic
+cross-checked against word count. Everything runs locally in your browser.</footer>
+
+<script>
+// Example prices, USD per 1M tokens (input/output). Edit freely.
+const PRICES = {
+  "gpt-5":         {input: 1.25, output: 10.00},
+  "gpt-5-mini":    {input: 0.25, output: 2.00},
+  "claude-sonnet": {input: 3.00, output: 15.00},
+  "claude-haiku":  {input: 1.00, output: 5.00},
+  "gemini-flash":  {input: 0.30, output: 2.50},
+  "llama-3.3-70b": {input: 0.59, output: 0.79}
+};
+
+function estimateTokens(text) {
+  if (!text) return 0;
+  const words = (text.match(/\S+/g) || []).length;
+  return Math.round(Math.max(text.length / 4, words / 0.75));
+}
+
+function suggestions(text) {
+  const out = [];
+  const lines = text.split("\n");
+  const counts = {};
+  lines.map(l => l.trim()).filter(Boolean).forEach(l => counts[l] = (counts[l] || 0) + 1);
+  const dupes = Object.entries(counts).filter(([, c]) => c > 1);
+  if (dupes.length) {
+    const extra = dupes.reduce((n, [, c]) => n + c - 1, 0);
+    out.push(extra + " duplicate line(s) — dedupe before sending");
+  }
+  if (lines.length > 200) {
+    out.push("Output is " + lines.length + " lines — keep first 100 + last 50");
+  }
+  if (lines.some(l => l.length > 2000)) {
+    out.push("Very long line(s) found (minified JSON / base64?) — summarise or drop");
+  }
+  return out;
+}
+
+function render() {
+  const text = document.getElementById("text").value;
+  const outTok = +document.getElementById("outputTokens").value || 0;
+  const runs = Math.max(1, +document.getElementById("runs").value || 1);
+  const budget = +document.getElementById("budget").value;
+  const inTok = estimateTokens(text);
+  const words = (text.match(/\S+/g) || []).length;
+
+  document.getElementById("stats").innerHTML =
+    "<p><strong>" + inTok.toLocaleString() + "</strong> estimated input tokens · " +
+    text.length.toLocaleString() + " characters · " + words.toLocaleString() + " words</p>";
+
+  let rows = "", cheapest = Infinity;
+  for (const [name, p] of Object.entries(PRICES)) {
+    const perRun = inTok / 1e6 * p.input + outTok / 1e6 * p.output;
+    const total = perRun * runs;
+    cheapest = Math.min(cheapest, total);
+    rows += "<tr><td>" + name + "</td><td>$" + perRun.toFixed(4) +
+            "</td><td>$" + total.toFixed(4) + "</td></tr>";
+  }
+  const within = cheapest <= budget;
+  document.getElementById("results").innerHTML =
+    "<table><tr><th>Model</th><th>Per run</th><th>Total (" + runs + " runs)</th></tr>" +
+    rows + "</table><p class='" + (within ? "within" : "over") + "'>Cheapest total $" +
+    cheapest.toFixed(4) + " vs $" + budget.toFixed(2) + " cap — " +
+    (within ? "WITHIN BUDGET" : "OVER BUDGET") + "</p>";
+
+  const sug = suggestions(text);
+  document.getElementById("suggestions").innerHTML = sug.length
+    ? "<h3>Compression suggestions</h3><ul><li>" + sug.join("</li><li>") + "</li></ul>"
+    : "";
+}
+
+document.querySelectorAll("textarea, input").forEach(el =>
+  el.addEventListener("input", render));
+render();
+</script>
+</body>
+</html>

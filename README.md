@@ -1,0 +1,123 @@
+# Agent Cost Guard
+
+**Estimate and cap AI agent token cost before you run.**
+
+Agent runs fail quietly on cost. A bloated system prompt, a 4,000-line
+tool output pasted into context, a loop that runs 50 times instead of 5 —
+and the bill arrives before anyone notices. I kept hitting this while
+building agent workflows, so I made a small guardrail: measure the context
+first, see what it costs on each model, and fail fast if it crosses a
+budget you set.
+
+No dependencies. Works offline. Your prompts never leave your machine.
+
+## What it does
+
+- Estimates input tokens (chars/4 heuristic, cross-checked against word count)
+- Shows cost per run and total cost across models from an editable price table
+- Budget cap check with a proper exit code — drop it in CI or a pre-run script
+- Compression suggestions: duplicate lines, excess whitespace, long tool
+  output truncation, minified/base64 blobs
+
+## Install
+
+```bash
+git clone https://github.com/iiankitsingh/agent-cost-guard.git
+cd agent-cost-guard
+python3 agent_cost_guard.py --help
+```
+
+Requires Python 3.8+. Nothing to pip install.
+
+## Usage
+
+Analyse a prompt file:
+
+```bash
+python3 agent_cost_guard.py prompt.txt
+```
+
+Check a budget before an agent loop (exits with code 2 if over):
+
+```bash
+python3 agent_cost_guard.py context.txt --model claude-sonnet \
+    --output-tokens 800 --runs 50 --budget 2.00
+```
+
+Pipe tool output straight in:
+
+```bash
+cat agent.log | python3 agent_cost_guard.py --budget 0.50
+```
+
+JSON output for scripts:
+
+```bash
+python3 agent_cost_guard.py prompt.txt --json
+```
+
+Use your own prices (USD per 1M tokens):
+
+```bash
+python3 agent_cost_guard.py prompt.txt --prices my-prices.json
+```
+
+```json
+{ "my-model": { "input": 1.00, "output": 4.00 } }
+```
+
+## Example output
+
+```
+Characters: 48,210
+Words:      8,140
+Lines:      1,204
+Estimated input tokens: 12,053
+Expected output tokens: 800
+
+Prices: 2026-12-21 (editable examples, not live pricing)
+Model               Per run        Total
+------------------------------------------
+gemini-flash    $     0.0056 $     0.2810
+gpt-5-mini      $     0.0046 $     0.2311
+...
+Compression suggestions:
+  - Output is 1204 lines; keep first 100 + last 50 (~9,800 tokens saved)
+
+Budget check (claude-sonnet): $2.4080 vs $2.0000 cap — OVER BUDGET
+```
+
+## Web demo
+
+Open `index.html` in any browser. Paste context, set runs and budget,
+see costs update live. Same logic as the CLI, fully client-side.
+
+*Screenshot: the demo page with a pasted agent log on top, a cost table
+per model in the middle, a red OVER BUDGET line, and compression
+suggestions below.*
+
+## A note on prices and token counts
+
+The built-in price table contains editable example prices, reviewed
+2026-12-21. Providers change pricing often — check the provider's pricing
+page and update the table or pass `--prices` before relying on numbers
+for billing decisions. Token counts are estimates, not a provider
+tokenizer; they are meant for guardrails, not invoices.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## Roadmap
+
+- Provider tokenizer support (optional)
+- Per-step cost tracking for multi-agent traces
+- GitHub Action wrapper for budget checks on prompt changes
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
+
+Built by Ankit Singh.
