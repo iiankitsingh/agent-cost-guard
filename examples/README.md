@@ -6,7 +6,7 @@ Try Agent Cost Guard on a sample prompt:
 python3 agent_cost_guard.py examples/sample-prompt.txt --runs 50 --budget 2.00
 ```
 
-Expected output (price table reviewed 2026-12-21, editable examples):
+Expected output (abridged; price table reviewed 2026-12-21, editable examples — the full run also prints a per-model cost table before the budget check, and the $0.0008 below is the total for all 50 runs, not the per-run cost):
 
 ```text
 Characters: 257
