@@ -92,9 +92,6 @@ Budget check (claude-sonnet): $2.4080 vs $2.0000 cap — OVER BUDGET
 Open `index.html` in any browser. Paste context, set runs and budget,
 see costs update live. Same logic as the CLI, fully client-side.
 
-*Screenshot: the demo page with a pasted agent log on top, a cost table
-per model in the middle, a red OVER BUDGET line, and compression
-suggestions below.*
 
 ## A note on prices and token counts
 
