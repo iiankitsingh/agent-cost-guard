@@ -4,18 +4,38 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25484058.svg)](https://doi.org/10.5281/zenodo.25484058)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Live demo:** https://iiankitsingh.github.io/agent-cost-guard/ — paste your context, see cost per model, set a budget cap. No install.
+**Your agent loop is spending money before you notice. Cap it before it runs.**
 
-**Estimate and cap AI agent token cost before you run.**
-
-Agent runs fail quietly on cost. A bloated system prompt, a 4,000-line
-tool output pasted into context, a loop that runs 50 times instead of 5 —
-and the bill arrives before anyone notices. I kept hitting this while
-building agent workflows, so I made a small guardrail: measure the context
-first, see what it costs on each model, and fail fast if it crosses a
-budget you set.
+Agent runs fail quietly on cost: a bloated system prompt, a 4,000-line tool output pasted into context, a loop that runs 50 times instead of 5 — and the bill arrives before anyone notices. Agent Cost Guard measures your context first, shows what it costs on each model, and **fails fast (exit code 2) if it crosses a budget you set** — drop it in CI or a pre-run script.
 
 No dependencies. Works offline. Your prompts never leave your machine.
+
+**▶ Live demo (no install, no sign-up):** https://iiankitsingh.github.io/agent-cost-guard/
+
+```bash
+python3 agent_cost_guard.py context.txt --model claude-sonnet --output-tokens 800 --runs 50 --budget 2.00
+```
+
+```text
+Characters: 48,210
+Words:      8,140
+Lines:      1,204
+Estimated input tokens: 12,053
+Expected output tokens: 800
+
+Prices: 2026-12-21 (editable examples, not live pricing)
+Model               Per run        Total
+------------------------------------------
+gemini-flash    $     0.0056 $     0.2810
+gpt-5-mini      $     0.0046 $     0.2311
+...
+Compression suggestions:
+  - Output is 1204 lines; keep first 100 + last 50 (~9,800 tokens saved)
+
+Budget check (claude-sonnet): $2.4080 vs $2.0000 cap — OVER BUDGET
+```
+
+Over budget = exit code 2 = your loop never starts. That's the point.
 
 ## What it does
 
@@ -70,27 +90,6 @@ python3 agent_cost_guard.py prompt.txt --prices my-prices.json
 
 ```json
 { "my-model": { "input": 1.00, "output": 4.00 } }
-```
-
-## Example output
-
-```
-Characters: 48,210
-Words:      8,140
-Lines:      1,204
-Estimated input tokens: 12,053
-Expected output tokens: 800
-
-Prices: 2026-12-21 (editable examples, not live pricing)
-Model               Per run        Total
-------------------------------------------
-gemini-flash    $     0.0056 $     0.2810
-gpt-5-mini      $     0.0046 $     0.2311
-...
-Compression suggestions:
-  - Output is 1204 lines; keep first 100 + last 50 (~9,800 tokens saved)
-
-Budget check (claude-sonnet): $2.4080 vs $2.0000 cap — OVER BUDGET
 ```
 
 ## Web demo
