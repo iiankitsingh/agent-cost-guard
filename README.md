@@ -12,6 +12,8 @@ No dependencies. Works offline. Your prompts never leave your machine.
 
 **▶ Live demo (no install, no sign-up):** https://iiankitsingh.github.io/agent-cost-guard/
 
+![Agent Cost Guard web demo](docs/screenshot-web-demo.png)
+
 ```bash
 python3 agent_cost_guard.py context.txt --model claude-sonnet --output-tokens 800 --runs 50 --budget 2.00
 ```
@@ -36,6 +38,8 @@ Budget check (claude-sonnet): $2.4080 vs $2.0000 cap — OVER BUDGET
 ```
 
 Over budget = exit code 2 = your loop never starts. That's the point.
+
+![Agent Cost Guard CLI](docs/screenshot-cli.png)
 
 ## What it does
 
