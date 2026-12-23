@@ -1,10 +1,10 @@
-# Agent Cost Guard
+# Agent Cost Guard — stop AI agents burning token budget
 
 [![Tests](https://github.com/iiankitsingh/agent-cost-guard/actions/workflows/tests.yml/badge.svg)](https://github.com/iiankitsingh/agent-cost-guard/actions/workflows/tests.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25484058.svg)](https://doi.org/10.5281/zenodo.25484058)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Your agent loop is spending money before you notice. Cap it before it runs.**
+**Token economy for AI agents:** **Your agent loop is spending money before you notice. Cap it before it runs.**
 
 Agent runs fail quietly on cost: a bloated system prompt, a 4,000-line tool output pasted into context, a loop that runs 50 times instead of 5 — and the bill arrives before anyone notices. Agent Cost Guard measures your context first, shows what it costs on each model, and **fails fast (exit code 2) if it crosses a budget you set** — drop it in CI or a pre-run script.
 
