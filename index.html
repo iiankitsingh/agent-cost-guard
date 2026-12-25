@@ -47,10 +47,28 @@ const PRICES = {
   "llama-3.3-70b": {input: 0.59, output: 0.79}
 };
 
+// Match Python len(), which counts Unicode code points rather than UTF-16 units.
+function characterCount(text) {
+  let count = 0;
+  for (const _ of text) count++;
+  return count;
+}
+
+// Python's Unicode whitespace differs from JavaScript's \s (notably NEL and BOM).
+function wordCount(text) {
+  return (text.match(/[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/gu) || []).length;
+}
+
+// Python round() rounds exact half-way values to even, not always upward.
+function roundHalfEven(value) {
+  const whole = Math.floor(value);
+  if (value - whole === 0.5) return whole + whole % 2;
+  return Math.round(value);
+}
+
 function estimateTokens(text) {
   if (!text) return 0;
-  const words = (text.match(/\S+/g) || []).length;
-  return Math.round(Math.max(text.length / 4, words / 0.75));
+  return roundHalfEven(Math.max(characterCount(text) / 4, wordCount(text) / 0.75));
 }
 
 function suggestions(text) {
@@ -66,7 +84,7 @@ function suggestions(text) {
   if (lines.length > 200) {
     out.push("Output is " + lines.length + " lines — keep first 100 + last 50");
   }
-  if (lines.some(l => l.length > 2000)) {
+  if (lines.some(l => characterCount(l) > 2000)) {
     out.push("Very long line(s) found (minified JSON / base64?) — summarise or drop");
   }
   return out;
@@ -78,11 +96,11 @@ function render() {
   const runs = Math.max(1, +document.getElementById("runs").value || 1);
   const budget = +document.getElementById("budget").value;
   const inTok = estimateTokens(text);
-  const words = (text.match(/\S+/g) || []).length;
+  const words = wordCount(text);
 
   document.getElementById("stats").innerHTML =
     "<p><strong>" + inTok.toLocaleString() + "</strong> estimated input tokens · " +
-    text.length.toLocaleString() + " characters · " + words.toLocaleString() + " words</p>";
+    characterCount(text).toLocaleString() + " characters · " + words.toLocaleString() + " words</p>";
 
   let rows = "", cheapest = Infinity;
   for (const [name, p] of Object.entries(PRICES)) {

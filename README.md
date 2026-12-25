@@ -100,7 +100,9 @@ python3 agent_cost_guard.py prompt.txt --prices my-prices.json
 
 Try it live: https://iiankitsingh.github.io/agent-cost-guard/
 Or open `index.html` in any browser for the same demo offline. Paste context, set runs and budget,
-see costs update live. Same logic as the CLI, fully client-side.
+see costs update live. The demo uses the same default input-token heuristic and example
+prices as the CLI, fully client-side. The web demo checks the cheapest model; the CLI
+can also select a specific model and load a custom price table.
 
 
 ## A note on prices and token counts
@@ -109,13 +111,19 @@ The built-in price table contains editable example prices, reviewed
 2026-12-21. Providers change pricing often — check the provider's pricing
 page and update the table or pass `--prices` before relying on numbers
 for billing decisions. Token counts are estimates, not a provider
-tokenizer; they are meant for guardrails, not invoices.
+tokenizer; they are meant for guardrails, not invoices. The default estimator counts
+Unicode code points (not UTF-16 code units or UTF-8 bytes), cross-checks Unicode word
+counts, and rounds exact half-way token estimates to the nearest even integer.
 
 ## Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
+node --test tests/test_browser.mjs
 ```
+
+The browser parity test uses Node.js 22+ and Python 3 to execute the demo
+script and CLI locally with synthetic inputs, without external dependencies or model calls.
 
 ## Contributing
 
