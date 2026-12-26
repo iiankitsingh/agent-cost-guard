@@ -128,14 +128,26 @@ ordinary byte-preserving tokenizers with nonempty token byte sequences.
 It can overestimate substantially and may reject affordable inputs.
 It does not bound provider-specific message/tool overhead, special token
 handling, output/reasoning, or final billing. Expected output tokens
-remain the number you supply. The byte-mode budget comparison uses the
-unrounded computed total (the default behavior is unchanged); cost-row
-displays remain rounded. Compression suggestions still use the original
+remain the number you supply. Both modes compare exact arithmetic on the supplied decimal example/custom
+rates and estimated integer counts, without rounding the total first. The
+most affordable model is selected by this same unrounded estimate. Cost-row
+displays remain rounded; the CLI budget message and web comparison show the
+unrounded amount. Consequently a positive tiny estimate exceeds a zero cap,
+and an exact equality is within the cap. This is arithmetic on estimates,
+not a guarantee about provider tokenization or billing. Compression suggestions still use the original
 heuristic and are not claims of exact savings.
 
 In JSON, opt-in mode adds `estimate_mode`, `estimate_limitations`, and
 `suggestions_estimate_mode`; the existing `estimated_input_tokens` field
-contains the input-text byte bound. Default JSON structure is unchanged.
+contains the input-text byte bound. Without a budget, the default JSON structure and rounded cost rows are
+unchanged. When a budget is requested, `budget.total_usd` is the unrounded
+computed estimate represented as a JSON number, and the additive
+`total_usd_decimal` and `cap_usd_decimal` strings preserve the exact decimal
+values used for comparison (JSON numeric values may be approximate).
+Rates and caps must be finite and nonnegative; output tokens must be
+nonnegative integers, runs positive integers, both within the JavaScript
+safe integer range. Invalid inputs or arithmetic outside the supported
+numeric reporting range are rejected rather than showing a budget status.
 Byte mode rejects invalid Unicode input rather than silently replacing
 unpaired surrogates or malformed UTF-8 file contents.
 

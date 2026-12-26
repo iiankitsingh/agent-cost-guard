@@ -1,4 +1,5 @@
 import os
+import json
 import sys
 import tempfile
 import pathlib
@@ -8,7 +9,9 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fractions import Fraction
 from agent_cost_guard import (
+    budget_evaluation,
     EXAMPLE_PRICES,
     analyse,
     compression_suggestions,
@@ -94,6 +97,61 @@ class TestCLI(unittest.TestCase):
             self.assertIn("valid UTF-8", err.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(main([str(p)]), 0)
+
+    def test_exact_custom_price_and_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "rates.json"
+            p.write_text('{"custom":{"input":0.123456789012345678901,"output":0}}')
+            for cap, code in [("0.000000123456789012345678900", 2),
+                              ("0.000000123456789012345678901", 0)]:
+                with contextlib.redirect_stdout(io.StringIO()) as stream:
+                    actual = main(["--text", "a", "--prices", str(p), "--budget", cap, "--json"])
+                result = json.loads(stream.getvalue())
+                self.assertEqual(actual, code)
+                self.assertEqual(result["budget"]["total_usd_decimal"], "0.000000123456789012345678901")
+                self.assertEqual(result["budget"]["within_budget"], code == 0)
+
+    def test_decimal_budget_independent_integer_cents_oracle(self):
+        rates = [(name, round(p["input"] * 100), round(p["output"] * 100))
+                 for name, p in EXAMPLE_PRICES.items()]
+        checks = 0
+        for tokens in range(0, 18):
+            for output in range(0, 11):
+                for runs in (1, 3, 10000):
+                    costs = [(name, (tokens * ci + output * co) * runs)
+                             for name, ci, co in rates]
+                    expected_name, cents = min(costs, key=lambda p: p[1])
+                    for offset in (-1, 0, 1):
+                        cap_units = cents + offset
+                        if cap_units < 0:
+                            continue
+                        cap = f"{cap_units // 100000000}.{cap_units % 100000000:08d}"
+                        result = {"estimated_input_tokens": tokens, "expected_output_tokens": output,
+                                  "runs": runs}
+                        name, total, exact_cap, within = budget_evaluation(result, EXAMPLE_PRICES, cap)
+                        self.assertEqual((name, total, exact_cap, within),
+                                         (expected_name, Fraction(cents, 100000000),
+                                          Fraction(cap_units, 100000000), offset >= 0))
+                        checks += 1
+        self.assertEqual(checks, 1779)
+
+    def test_invalid_budget_counts_and_price_table(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            for args in (["--budget", "-1"], ["--budget", "NaN"],
+                         ["--runs", "0"], ["--runs", "9007199254740992"],
+                         ["--output-tokens", "-1"]):
+                with self.assertRaises(SystemExit) as error:
+                    main(["--text", "a", *args])
+                self.assertEqual(error.exception.code, 2)
+            with tempfile.TemporaryDirectory() as tmp:
+                p = pathlib.Path(tmp) / "rates.json"
+                for data in ('{}', '{"bad":{"input":-1,"output":1}}',
+                             '{"bad":{"input":1e308,"output":1e308}}'):
+                    # Last table is parseable but the large output estimate
+                    # exceeds the numeric reporting range.
+                    p.write_text(data)
+                    self.assertEqual(main(["--text", "a", "--prices", str(p),
+                                           "--output-tokens", "9007199254740991"]), 1)
 
     def test_unknown_model_exit_1(self):
         self.assertEqual(main(["--text", "hi", "--model", "nope"]), 1)

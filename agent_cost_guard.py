@@ -11,6 +11,9 @@ No external dependencies. Python 3.8+.
 
 import argparse
 import json
+import math
+from decimal import Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 import re
 import sys
 from collections import Counter
@@ -60,8 +63,61 @@ def estimate_tokens(text, mode="heuristic"):
 
 
 def cost_usd(tokens, price_per_million):
-    return tokens / 1_000_000 * price_per_million
+    return tokens / 1_000_000 * float(price_per_million)
 
+
+MAX_SAFE_INTEGER = 2**53 - 1
+
+
+def decimal_amount(value):
+    """Parse a nonnegative decimal within the numeric reporting range."""
+    try:
+        amount = Decimal(str(value))
+        approximate = float(amount)
+        if (not amount.is_finite() or amount < 0 or not math.isfinite(approximate)
+                or (amount != 0 and approximate == 0)
+                or len(amount.as_tuple().digits) > 1000
+                or abs(amount.as_tuple().exponent) > 1000):
+            raise ValueError
+        return amount
+    except (InvalidOperation, OverflowError, ValueError):
+        raise ValueError("Expected a finite, nonnegative decimal amount") from None
+
+
+def integer_count(value, minimum):
+    try:
+        count = int(value)
+        if not minimum <= count <= MAX_SAFE_INTEGER:
+            raise ValueError
+        return count
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError(
+            f"Expected an integer from {minimum} to {MAX_SAFE_INTEGER}") from None
+
+
+def exact_total(input_tokens, output_tokens, runs, price):
+    """Exact arithmetic for the supplied decimal rates, not actual billing."""
+    input_price = Fraction(decimal_amount(price["input"]))
+    output_price = Fraction(decimal_amount(price["output"]))
+    return (input_tokens * input_price + output_tokens * output_price) * runs / 1_000_000
+
+
+def exact_decimal(value):
+    # Fractions of decimal rates with integer counts have terminating decimals.
+    with localcontext() as ctx:
+        ctx.prec = len(str(abs(value.numerator))) + len(str(value.denominator)) + 2
+        return format(Decimal(value.numerator) / Decimal(value.denominator), "f")
+
+
+def budget_evaluation(result, prices, budget, model=None):
+    """Use exact unrounded estimates to pick the cheapest model and compare."""
+    totals = {name: exact_total(result["estimated_input_tokens"],
+                                result["expected_output_tokens"], result["runs"], price)
+              for name, price in prices.items()}
+    chosen = model or min(totals, key=totals.get)
+    total = totals[chosen]
+    cap = Fraction(decimal_amount(budget))
+    return chosen, total, cap, total <= cap
 
 def compression_suggestions(text):
     """Find easy wins: duplicate lines, whitespace, long tool output."""
@@ -129,8 +185,8 @@ def analyse(text, prices, expected_output_tokens=0, runs=1, estimate_mode="heuri
             "input_cost_usd": round(cost_usd(input_tokens, p["input"]), 6),
             "output_cost_usd": round(cost_usd(expected_output_tokens, p["output"]), 6),
             "per_run_usd": round(per_run, 6),
-            # Keep the default JSON contract; the opt-in bound checks the
-            # same unrounded total as the browser to avoid rounding down at cap.
+            # Keep existing row presentation; budget decisions are computed
+            # separately using exact arithmetic on supplied rates.
             "total_usd": (per_run * runs if estimate_mode == "utf8-bytes"
                           else round(per_run * runs, 6)),
         }
@@ -158,14 +214,16 @@ def load_prices(path):
     if not path:
         return dict(EXAMPLE_PRICES)
     with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+        data = json.load(f, parse_float=Decimal, parse_int=Decimal)
     prices = {}
     for name, p in data.items():
-        prices[name] = {"input": float(p["input"]), "output": float(p["output"])}
+        prices[name] = {"input": decimal_amount(p["input"]), "output": decimal_amount(p["output"])}
+    if not prices:
+        raise ValueError("Price table must contain at least one model")
     return prices
 
 
-def print_report(result, budget=None, model=None):
+def print_report(result, budget=None, model=None, decision=None, prices=None):
     print(f"Characters: {result['characters']:,}")
     print(f"Words:      {result['words']:,}")
     print(f"Lines:      {result['lines']:,}")
@@ -192,15 +250,13 @@ def print_report(result, budget=None, model=None):
             print(f"  - {s['detail']} (~{s['tokens_saved']:,} tokens saved)")
 
     if budget is not None:
-        check_model = model or min(result["models"],
-                                    key=lambda n: result["models"][n]["total_usd"])
-        total = result["models"][check_model]["total_usd"]
-        status = "WITHIN BUDGET" if total <= budget else "OVER BUDGET"
-        if result.get("estimate_mode") == "utf8-bytes":
-            print(f"\nBudget check ({check_model}): ${total} vs ${budget} cap — {status}")
-        else:
-            print(f"\nBudget check ({check_model}): ${total:.4f} vs ${budget:.4f} cap — {status}")
-        return total <= budget
+        if decision is None:
+            decision = budget_evaluation(result, prices or EXAMPLE_PRICES, budget, model)
+        check_model, total, cap, within = decision
+        status = "WITHIN BUDGET" if within else "OVER BUDGET"
+        print(f"\nBudget check ({check_model}): ${exact_decimal(total)} vs "
+              f"${exact_decimal(cap)} cap — {status}")
+        return within
     return True
 
 
@@ -211,14 +267,14 @@ def main(argv=None):
     parser.add_argument("file", nargs="?", help="Prompt / context file (default: stdin)")
     parser.add_argument("--text", help="Text to analyse directly")
     parser.add_argument("--model", help="Model to budget-check (default: cheapest)")
-    parser.add_argument("--budget", type=float,
+    parser.add_argument("--budget", type=decimal_amount,
                         help="Budget cap in USD; exit code 2 if exceeded")
     parser.add_argument("--estimate-mode", choices=("heuristic", "utf8-bytes"),
                         default="heuristic",
                         help="Input text estimation: default heuristic, or conservative UTF-8 byte bound (ordinary byte-preserving tokenizers only)")
-    parser.add_argument("--output-tokens", type=int, default=0,
+    parser.add_argument("--output-tokens", type=lambda v: integer_count(v, 0), default=0,
                         help="Expected output tokens per run")
-    parser.add_argument("--runs", type=int, default=1,
+    parser.add_argument("--runs", type=lambda v: integer_count(v, 1), default=1,
                         help="Number of agent runs / loop iterations")
     parser.add_argument("--prices", help="JSON file with your own price table")
     parser.add_argument("--json", action="store_true", help="Output JSON")
@@ -247,7 +303,11 @@ def main(argv=None):
         parser.print_help()
         return 1
 
-    prices = load_prices(args.prices)
+    try:
+        prices = load_prices(args.prices)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        print(f"Invalid price table: {error}", file=sys.stderr)
+        return 1
     if args.model and args.model not in prices:
         print(f"Unknown model '{args.model}'. Known: {', '.join(prices)}",
               file=sys.stderr)
@@ -259,23 +319,39 @@ def main(argv=None):
     except UnicodeEncodeError:
         print("UTF-8 byte bound requires valid Unicode input text.", file=sys.stderr)
         return 1
+    except (ValueError, OverflowError) as error:
+        print(f"Invalid estimate: {error}", file=sys.stderr)
+        return 1
 
-    if args.json:
+    decision = None
+    try:
+        if not all(math.isfinite(value) for row in result["models"].values()
+                   for value in row.values()):
+            raise ValueError("Computed cost exceeds numeric reporting range")
         if args.budget is not None:
-            check = args.model or min(result["models"],
-                                       key=lambda n: result["models"][n]["total_usd"])
+            decision = budget_evaluation(result, prices, args.budget, args.model)
+            if not math.isfinite(float(decision[1])):
+                raise ValueError("Computed cost exceeds numeric reporting range")
+    except (ValueError, OverflowError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    if args.json:
+        if decision is not None:
+            check, total, cap, within = decision
             result["budget"] = {
-                "cap_usd": args.budget,
+                "cap_usd": float(cap),
                 "model": check,
-                "total_usd": result["models"][check]["total_usd"],
-                "within_budget": result["models"][check]["total_usd"] <= args.budget,
+                "total_usd": float(total),
+                "within_budget": within,
+                "total_usd_decimal": exact_decimal(total),
+                "cap_usd_decimal": exact_decimal(cap),
             }
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2, allow_nan=False))
         if args.budget is not None and not result["budget"]["within_budget"]:
             return 2
         return 0
 
-    within = print_report(result, budget=args.budget, model=args.model)
+    within = print_report(result, budget=args.budget, model=args.model, decision=decision)
     return 0 if within else 2
 
 

@@ -141,3 +141,41 @@ test("actual mode-change handler clears invalid UTF-16 and recovers", () => {
   callbacks["estimateMode:change"]();
   assert.match(elements.stats.innerHTML, /estimated input tokens/);
 });
+
+test("default guard rejects positive sub-micro-dollar estimate at zero cap", () => {
+  for (const mode of ["heuristic", "utf8-bytes"]) {
+    const { result, exitCode } = cli("a", 1, 0, 0, mode);
+    assert.equal(result.budget.total_usd, .00000025);
+    assert.equal(exitCode, 2);
+    assert.match(browser("a", 1, 0, 0, mode).results, /OVER BUDGET/);
+  }
+});
+
+test("actual cheapest budget comparison is exact at, below and above cap", () => {
+  // 1 input and 5 output tokens at .59 / .79 USD per million: $0.00000454.
+  // Binary64 initially computed 0.000004540000000000001 in the browser.
+  for (const mode of ["heuristic", "utf8-bytes"]) {
+    for (const [cap, expected] of [
+      ["0.000004539999999999999", 2], ["4.54e-6", 0], ["0.000004540000000000001", 0],
+    ]) {
+      const { result, exitCode } = cli("a", 1, cap, 5, mode);
+      assert.equal(result.budget.model, "llama-3.3-70b");
+      assert.equal(exitCode, expected);
+      assert.match(browser("a", 1, cap, 5, mode).results, expected ? /OVER BUDGET/ : /WITHIN BUDGET/);
+    }
+  }
+});
+
+test("cheapest row chosen by exact amount, not rounded tie", () => {
+  const { result, exitCode } = cli("a", 1, "0.00000025");
+  assert.equal(result.budget.model, "gpt-5-mini");
+  assert.equal(exitCode, 0);
+  assert.match(browser("a", 1, "0.00000025").results, /WITHIN BUDGET/);
+});
+
+test("invalid ordinary budget inputs clear the result rather than accepting them", () => {
+  for (const [runs, budget, output] of [[0, 1, 0], [1, "-1", 0], [1, "", 0],
+    [1.5, 1, 0], [1, 1, -1], [9007199254740992, 1, 0]]) {
+    assert.equal(browser("a", runs, budget, output).results, "");
+  }
+});
