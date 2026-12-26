@@ -33,13 +33,24 @@ EXAMPLE_PRICES = {
 PRICES_AS_OF = "2026-12-21 (editable examples, not live pricing)"
 
 
-def estimate_tokens(text):
-    """Estimate tokens with the chars/4 heuristic, cross-checked by words.
+UTF8_BOUND_LIMITATION = (
+    "Ordinary byte-preserving tokenizers only; excludes message framing, "
+    "tools, output/reasoning and provider-specific handling. Not a billing guarantee."
+)
+
+
+def estimate_tokens(text, mode="heuristic"):
+    """Estimate text with the default heuristic or an opt-in UTF-8 byte bound.
 
     English text averages roughly 4 characters per token and about
     0.75 words per token. We take the higher of the two estimates so
     the guard errs on the side of caution.
     """
+    if mode == "utf8-bytes":
+        # Strict encoding: reject unpaired surrogate code points.
+        return len(text.encode("utf-8"))
+    if mode != "heuristic":
+        raise ValueError(f"Unknown estimate mode: {mode}")
     if not text:
         return 0
     by_chars = len(text) / 4
@@ -107,8 +118,8 @@ def compression_suggestions(text):
     return sorted(suggestions, key=lambda s: -s["tokens_saved"])
 
 
-def analyse(text, prices, expected_output_tokens=0, runs=1):
-    input_tokens = estimate_tokens(text)
+def analyse(text, prices, expected_output_tokens=0, runs=1, estimate_mode="heuristic"):
+    input_tokens = estimate_tokens(text, mode=estimate_mode)
     words = len(re.findall(r"\S+", text))
     models = {}
     for name, p in prices.items():
@@ -118,9 +129,12 @@ def analyse(text, prices, expected_output_tokens=0, runs=1):
             "input_cost_usd": round(cost_usd(input_tokens, p["input"]), 6),
             "output_cost_usd": round(cost_usd(expected_output_tokens, p["output"]), 6),
             "per_run_usd": round(per_run, 6),
-            "total_usd": round(per_run * runs, 6),
+            # Keep the default JSON contract; the opt-in bound checks the
+            # same unrounded total as the browser to avoid rounding down at cap.
+            "total_usd": (per_run * runs if estimate_mode == "utf8-bytes"
+                          else round(per_run * runs, 6)),
         }
-    return {
+    result = {
         "characters": len(text),
         "words": words,
         "lines": text.count("\n") + (1 if text else 0),
@@ -131,6 +145,13 @@ def analyse(text, prices, expected_output_tokens=0, runs=1):
         "models": models,
         "suggestions": compression_suggestions(text),
     }
+    if estimate_mode == "utf8-bytes":
+        result.update({
+            "estimate_mode": estimate_mode,
+            "estimate_limitations": UTF8_BOUND_LIMITATION,
+            "suggestions_estimate_mode": "heuristic",
+        })
+    return result
 
 
 def load_prices(path):
@@ -148,7 +169,11 @@ def print_report(result, budget=None, model=None):
     print(f"Characters: {result['characters']:,}")
     print(f"Words:      {result['words']:,}")
     print(f"Lines:      {result['lines']:,}")
-    print(f"Estimated input tokens: {result['estimated_input_tokens']:,}")
+    if result.get("estimate_mode") == "utf8-bytes":
+        print(f"Conservative input-text UTF-8 byte bound: {result['estimated_input_tokens']:,}")
+        print(result["estimate_limitations"])
+    else:
+        print(f"Estimated input tokens: {result['estimated_input_tokens']:,}")
     if result["expected_output_tokens"]:
         print(f"Expected output tokens: {result['expected_output_tokens']:,}")
     print(f"\nPrices: {result['prices_as_of']}")
@@ -161,7 +186,8 @@ def print_report(result, budget=None, model=None):
         print(f"(Total = per run x {result['runs']} runs)")
 
     if result["suggestions"]:
-        print("\nCompression suggestions:")
+        print("\nCompression suggestions (original heuristic):"
+              if result.get("estimate_mode") == "utf8-bytes" else "\nCompression suggestions:")
         for s in result["suggestions"]:
             print(f"  - {s['detail']} (~{s['tokens_saved']:,} tokens saved)")
 
@@ -170,7 +196,10 @@ def print_report(result, budget=None, model=None):
                                     key=lambda n: result["models"][n]["total_usd"])
         total = result["models"][check_model]["total_usd"]
         status = "WITHIN BUDGET" if total <= budget else "OVER BUDGET"
-        print(f"\nBudget check ({check_model}): ${total:.4f} vs ${budget:.4f} cap — {status}")
+        if result.get("estimate_mode") == "utf8-bytes":
+            print(f"\nBudget check ({check_model}): ${total} vs ${budget} cap — {status}")
+        else:
+            print(f"\nBudget check ({check_model}): ${total:.4f} vs ${budget:.4f} cap — {status}")
         return total <= budget
     return True
 
@@ -184,6 +213,9 @@ def main(argv=None):
     parser.add_argument("--model", help="Model to budget-check (default: cheapest)")
     parser.add_argument("--budget", type=float,
                         help="Budget cap in USD; exit code 2 if exceeded")
+    parser.add_argument("--estimate-mode", choices=("heuristic", "utf8-bytes"),
+                        default="heuristic",
+                        help="Input text estimation: default heuristic, or conservative UTF-8 byte bound (ordinary byte-preserving tokenizers only)")
     parser.add_argument("--output-tokens", type=int, default=0,
                         help="Expected output tokens per run")
     parser.add_argument("--runs", type=int, default=1,
@@ -196,10 +228,21 @@ def main(argv=None):
     if args.text is not None:
         text = args.text
     elif args.file:
-        with open(args.file, encoding="utf-8", errors="replace") as f:
-            text = f.read()
+        errors = "strict" if args.estimate_mode == "utf8-bytes" else "replace"
+        try:
+            with open(args.file, encoding="utf-8", errors=errors) as f:
+                text = f.read()
+        except UnicodeDecodeError:
+            print("UTF-8 byte bound requires valid UTF-8 input text.", file=sys.stderr)
+            return 1
     elif not sys.stdin.isatty():
-        text = sys.stdin.read()
+        try:
+            text = sys.stdin.read()
+        except UnicodeDecodeError:
+            if args.estimate_mode != "utf8-bytes":
+                raise
+            print("UTF-8 byte bound requires valid UTF-8 input text.", file=sys.stderr)
+            return 1
     else:
         parser.print_help()
         return 1
@@ -210,7 +253,12 @@ def main(argv=None):
               file=sys.stderr)
         return 1
 
-    result = analyse(text, prices, args.output_tokens, args.runs)
+    try:
+        result = analyse(text, prices, args.output_tokens, args.runs,
+                         estimate_mode=args.estimate_mode)
+    except UnicodeEncodeError:
+        print("UTF-8 byte bound requires valid Unicode input text.", file=sys.stderr)
+        return 1
 
     if args.json:
         if args.budget is not None:

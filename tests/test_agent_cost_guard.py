@@ -1,5 +1,9 @@
 import os
 import sys
+import tempfile
+import pathlib
+import contextlib
+import io
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -22,12 +26,29 @@ class TestEstimateTokens(unittest.TestCase):
         # 400 chars of dense text -> about 100 tokens
         self.assertGreaterEqual(estimate_tokens("x" * 400), 100)
 
+    def test_utf8_byte_bound(self):
+        for text in ("", "abc", "नवी मुंबई", "a\u0301", "👩🏽‍🔬"):
+            self.assertEqual(estimate_tokens(text, "utf8-bytes"), len(text.encode("utf-8")))
+        with self.assertRaises(UnicodeEncodeError):
+            estimate_tokens("\ud800", "utf8-bytes")
+        with self.assertRaises(ValueError):
+            estimate_tokens("", "invalid")
+
     def test_words_cross_check(self):
         text = " ".join(["word"] * 75)
         self.assertGreaterEqual(estimate_tokens(text), 100)
 
 
 class TestCost(unittest.TestCase):
+    def test_opt_in_metadata_and_default_shape(self):
+        default = analyse("😀", EXAMPLE_PRICES, 123, 2)
+        bound = analyse("😀", EXAMPLE_PRICES, 123, 2, "utf8-bytes")
+        self.assertNotIn("estimate_mode", default)
+        self.assertEqual(bound["estimate_mode"], "utf8-bytes")
+        self.assertEqual(bound["expected_output_tokens"], 123)
+        self.assertEqual(bound["suggestions"], default["suggestions"])
+        self.assertEqual(bound["estimated_input_tokens"], 4)
+
     def test_cost_usd(self):
         self.assertAlmostEqual(cost_usd(1_000_000, 2.50), 2.50)
         self.assertAlmostEqual(cost_usd(0, 10.0), 0.0)
@@ -63,6 +84,16 @@ class TestCLI(unittest.TestCase):
         big = "word " * 200_000
         self.assertEqual(
             main(["--text", big, "--budget", "0.01", "--model", "claude-sonnet"]), 2)
+
+    def test_invalid_utf8_file_rejected_only_in_bound_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "bad.txt"
+            p.write_bytes(b"\xff")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main([str(p), "--estimate-mode", "utf8-bytes"]), 1)
+            self.assertIn("valid UTF-8", err.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main([str(p)]), 0)
 
     def test_unknown_model_exit_1(self):
         self.assertEqual(main(["--text", "hi", "--model", "nope"]), 1)

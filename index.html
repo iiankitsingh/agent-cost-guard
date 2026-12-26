@@ -24,6 +24,10 @@ cost per model, and a budget check — before the agent run burns money.</p>
 
 <textarea id="text" placeholder="Paste prompt / context / tool output here..."></textarea>
 <div>
+  <label>Input estimate <select id="estimateMode">
+    <option value="heuristic" selected>Character heuristic (default)</option>
+    <option value="utf8-bytes">Conservative UTF-8 byte bound</option>
+  </select></label>
   <label>Expected output tokens <input id="outputTokens" type="number" value="500" min="0"></label>
   <label>Runs <input id="runs" type="number" value="1" min="1"></label>
   <label>Budget cap (USD) <input id="budget" type="number" value="1.00" min="0" step="0.01"></label>
@@ -33,8 +37,10 @@ cost per model, and a budget check — before the agent run burns money.</p>
 <div id="suggestions"></div>
 
 <footer>Prices are editable examples (reviewed 2026-12-21), not live pricing.
-Check your provider's pricing page. Token estimate: chars/4 heuristic
-cross-checked against word count. Everything runs locally in your browser.</footer>
+Check your provider's pricing page. Default token estimate: chars/4 heuristic
+cross-checked against word count. The optional UTF-8 byte bound applies only
+to ordinary byte-preserving tokenizers; total billing is not guaranteed.
+Everything runs locally in your browser.</footer>
 
 <script>
 // Example prices, USD per 1M tokens (input/output). Edit freely.
@@ -66,7 +72,19 @@ function roundHalfEven(value) {
   return Math.round(value);
 }
 
-function estimateTokens(text) {
+const UTF8_BOUND_LIMITATION = "Ordinary byte-preserving tokenizers only; excludes message framing, tools, output/reasoning and provider-specific handling. Not a billing guarantee."
+
+function estimateTokens(text, mode = "heuristic") {
+  if (mode === "utf8-bytes") {
+    // TextEncoder otherwise silently replaces unpaired surrogates. Reject them.
+    for (const ch of text) {
+      if (ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff) {
+        throw new Error("UTF-8 byte bound requires valid Unicode input text.");
+      }
+    }
+    return new TextEncoder().encode(text).length;
+  }
+  if (mode !== "heuristic") throw new Error("Unknown estimate mode");
   if (!text) return 0;
   return roundHalfEven(Math.max(characterCount(text) / 4, wordCount(text) / 0.75));
 }
@@ -95,12 +113,24 @@ function render() {
   const outTok = +document.getElementById("outputTokens").value || 0;
   const runs = Math.max(1, +document.getElementById("runs").value || 1);
   const budget = +document.getElementById("budget").value;
-  const inTok = estimateTokens(text);
+  const mode = document.getElementById("estimateMode").value;
+  let inTok;
+  try {
+    inTok = estimateTokens(text, mode);
+  } catch (error) {
+    document.getElementById("stats").textContent = error.message;
+    document.getElementById("results").innerHTML = "";
+    document.getElementById("suggestions").innerHTML = "";
+    return;
+  }
   const words = wordCount(text);
+  const isBound = mode === "utf8-bytes";
 
   document.getElementById("stats").innerHTML =
-    "<p><strong>" + inTok.toLocaleString() + "</strong> estimated input tokens · " +
-    characterCount(text).toLocaleString() + " characters · " + words.toLocaleString() + " words</p>";
+    "<p><strong>" + inTok.toLocaleString() + "</strong> " +
+    (isBound ? "conservative input-text UTF-8 byte bound" : "estimated input tokens") + " · " +
+    characterCount(text).toLocaleString() + " characters · " + words.toLocaleString() + " words</p>" +
+    (isBound ? "<p>" + UTF8_BOUND_LIMITATION + "</p>" : "");
 
   let rows = "", cheapest = Infinity;
   for (const [name, p] of Object.entries(PRICES)) {
@@ -114,7 +144,8 @@ function render() {
   document.getElementById("results").innerHTML =
     "<table><tr><th>Model</th><th>Per run</th><th>Total (" + runs + " runs)</th></tr>" +
     rows + "</table><p class='" + (within ? "within" : "over") + "'>Cheapest total $" +
-    cheapest.toFixed(4) + " vs $" + budget.toFixed(2) + " cap — " +
+    (isBound ? String(cheapest) : cheapest.toFixed(4)) + " vs $" +
+    (isBound ? String(budget) : budget.toFixed(2)) + " cap — " +
     (within ? "WITHIN BUDGET" : "OVER BUDGET") + "</p>";
 
   const sug = suggestions(text);
@@ -125,6 +156,7 @@ function render() {
 
 document.querySelectorAll("textarea, input").forEach(el =>
   el.addEventListener("input", render));
+document.getElementById("estimateMode").addEventListener("change", render);
 render();
 </script>
 </body>

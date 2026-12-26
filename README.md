@@ -115,6 +115,30 @@ tokenizer; they are meant for guardrails, not invoices. The default estimator co
 Unicode code points (not UTF-16 code units or UTF-8 bytes), cross-checks Unicode word
 counts, and rounds exact half-way token estimates to the nearest even integer.
 
+### Optional conservative input-text bound
+
+```bash
+python3 agent_cost_guard.py context.txt --estimate-mode utf8-bytes --budget 2.00
+```
+
+The same option is available in the web demo's **Input estimate** selector.
+The existing character/word heuristic remains the default. The opt-in mode
+counts UTF-8 bytes of valid Unicode input text, an upper bound only for
+ordinary byte-preserving tokenizers with nonempty token byte sequences.
+It can overestimate substantially and may reject affordable inputs.
+It does not bound provider-specific message/tool overhead, special token
+handling, output/reasoning, or final billing. Expected output tokens
+remain the number you supply. The byte-mode budget comparison uses the
+unrounded computed total (the default behavior is unchanged); cost-row
+displays remain rounded. Compression suggestions still use the original
+heuristic and are not claims of exact savings.
+
+In JSON, opt-in mode adds `estimate_mode`, `estimate_limitations`, and
+`suggestions_estimate_mode`; the existing `estimated_input_tokens` field
+contains the input-text byte bound. Default JSON structure is unchanged.
+Byte mode rejects invalid Unicode input rather than silently replacing
+unpaired surrogates or malformed UTF-8 file contents.
+
 ## Tests
 
 ```bash
@@ -124,6 +148,15 @@ node --test tests/test_browser.mjs
 
 The browser parity test uses Node.js 22+ and Python 3 to execute the demo
 script and CLI locally with synthetic inputs, without external dependencies or model calls.
+
+Optional real-browser validation (Playwright test only; no runtime dependency):
+
+```bash
+python -m pip install playwright==1.66.1
+CHROME_EXECUTABLE="/path/to/Chrome" python tests/e2e_byte_bound.py
+```
+
+This uses a fresh isolated headless browser, blocks non-file page requests, and compares actual page output against the CLI and pinned historical default. Verified with Chrome 159.0.8154.113 on Apple M1: 24 fixture/mode comparisons and invalid-Unicode recovery, in addition to 14 Python and 7 Node tests; 12 default compatibility fixtures unchanged. No provider requests or billing checks.
 
 ## Contributing
 
