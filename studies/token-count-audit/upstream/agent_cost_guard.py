@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""
+Agent Cost Guard — estimate and cap AI agent token cost before you run.
+
+I built this after watching agent runs quietly burn money on bloated
+context: long tool outputs, repeated logs, and prompts nobody measured.
+This tool gives you a fast, offline estimate before you hit run.
+
+No external dependencies. Python 3.8+.
+"""
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+
+__version__ = "0.1.0"
+
+# Example prices in USD per 1M tokens (input / output).
+# These are editable examples, last reviewed 2026-12-21.
+# Providers change pricing often — check the provider's pricing page
+# and update this table (or pass --prices your-prices.json) before
+# relying on the numbers for billing decisions.
+EXAMPLE_PRICES = {
+    "gpt-5": {"input": 1.25, "output": 10.00},
+    "gpt-5-mini": {"input": 0.25, "output": 2.00},
+    "claude-sonnet": {"input": 3.00, "output": 15.00},
+    "claude-haiku": {"input": 1.00, "output": 5.00},
+    "gemini-flash": {"input": 0.30, "output": 2.50},
+    "llama-3.3-70b": {"input": 0.59, "output": 0.79},
+}
+PRICES_AS_OF = "2026-12-21 (editable examples, not live pricing)"
+
+
+def estimate_tokens(text):
+    """Estimate tokens with the chars/4 heuristic, cross-checked by words.
+
+    English text averages roughly 4 characters per token and about
+    0.75 words per token. We take the higher of the two estimates so
+    the guard errs on the side of caution.
+    """
+    if not text:
+        return 0
+    by_chars = len(text) / 4
+    words = len(re.findall(r"\S+", text))
+    by_words = words / 0.75
+    return int(round(max(by_chars, by_words)))
+
+
+def cost_usd(tokens, price_per_million):
+    return tokens / 1_000_000 * price_per_million
+
+
+def compression_suggestions(text):
+    """Find easy wins: duplicate lines, whitespace, long tool output."""
+    suggestions = []
+    lines = text.splitlines()
+    total_tokens = estimate_tokens(text)
+
+    # Duplicate lines
+    stripped = [ln.strip() for ln in lines if ln.strip()]
+    counts = Counter(stripped)
+    dupes = {ln: c for ln, c in counts.items() if c > 1}
+    if dupes:
+        dup_text = "\n".join(ln for ln, c in dupes.items() for _ in range(c - 1))
+        saved = estimate_tokens(dup_text)
+        suggestions.append({
+            "type": "duplicate_lines",
+            "detail": f"{sum(c - 1 for c in dupes.values())} duplicate line(s) "
+                      f"across {len(dupes)} repeated line(s)",
+            "tokens_saved": saved,
+        })
+
+    # Excess whitespace
+    collapsed = re.sub(r"[ \t]+", " ", re.sub(r"\n{3,}", "\n\n", text))
+    ws_saved = total_tokens - estimate_tokens(collapsed)
+    if ws_saved > 0:
+        suggestions.append({
+            "type": "whitespace",
+            "detail": "Collapse repeated spaces and blank lines",
+            "tokens_saved": ws_saved,
+        })
+
+    # Long tool output truncation (keep head + tail)
+    if len(lines) > 200:
+        kept = "\n".join(lines[:100] + ["... [truncated] ..."] + lines[-50:])
+        trunc_saved = total_tokens - estimate_tokens(kept)
+        if trunc_saved > 0:
+            suggestions.append({
+                "type": "truncate_tool_output",
+                "detail": f"Output is {len(lines)} lines; keep first 100 + last 50",
+                "tokens_saved": trunc_saved,
+            })
+
+    # Very long lines (minified JSON, base64 blobs)
+    long_lines = [ln for ln in lines if len(ln) > 2000]
+    if long_lines:
+        saved = sum(estimate_tokens(ln) for ln in long_lines)
+        suggestions.append({
+            "type": "long_lines",
+            "detail": f"{len(long_lines)} line(s) over 2,000 chars "
+                      f"(minified JSON / base64?) — summarise or drop",
+            "tokens_saved": saved,
+        })
+
+    return sorted(suggestions, key=lambda s: -s["tokens_saved"])
+
+
+def analyse(text, prices, expected_output_tokens=0, runs=1):
+    input_tokens = estimate_tokens(text)
+    words = len(re.findall(r"\S+", text))
+    models = {}
+    for name, p in prices.items():
+        per_run = (cost_usd(input_tokens, p["input"])
+                   + cost_usd(expected_output_tokens, p["output"]))
+        models[name] = {
+            "input_cost_usd": round(cost_usd(input_tokens, p["input"]), 6),
+            "output_cost_usd": round(cost_usd(expected_output_tokens, p["output"]), 6),
+            "per_run_usd": round(per_run, 6),
+            "total_usd": round(per_run * runs, 6),
+        }
+    return {
+        "characters": len(text),
+        "words": words,
+        "lines": text.count("\n") + (1 if text else 0),
+        "estimated_input_tokens": input_tokens,
+        "expected_output_tokens": expected_output_tokens,
+        "runs": runs,
+        "prices_as_of": PRICES_AS_OF,
+        "models": models,
+        "suggestions": compression_suggestions(text),
+    }
+
+
+def load_prices(path):
+    if not path:
+        return dict(EXAMPLE_PRICES)
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    prices = {}
+    for name, p in data.items():
+        prices[name] = {"input": float(p["input"]), "output": float(p["output"])}
+    return prices
+
+
+def print_report(result, budget=None, model=None):
+    print(f"Characters: {result['characters']:,}")
+    print(f"Words:      {result['words']:,}")
+    print(f"Lines:      {result['lines']:,}")
+    print(f"Estimated input tokens: {result['estimated_input_tokens']:,}")
+    if result["expected_output_tokens"]:
+        print(f"Expected output tokens: {result['expected_output_tokens']:,}")
+    print(f"\nPrices: {result['prices_as_of']}")
+    print(f"{'Model':<16} {'Per run':>12} {'Total':>12}")
+    print("-" * 42)
+    for name, m in sorted(result["models"].items(), key=lambda kv: kv[1]["total_usd"]):
+        marker = " *" if model == name else ""
+        print(f"{name:<16} ${m['per_run_usd']:>11.4f} ${m['total_usd']:>11.4f}{marker}")
+    if result["runs"] > 1:
+        print(f"(Total = per run x {result['runs']} runs)")
+
+    if result["suggestions"]:
+        print("\nCompression suggestions:")
+        for s in result["suggestions"]:
+            print(f"  - {s['detail']} (~{s['tokens_saved']:,} tokens saved)")
+
+    if budget is not None:
+        check_model = model or min(result["models"],
+                                    key=lambda n: result["models"][n]["total_usd"])
+        total = result["models"][check_model]["total_usd"]
+        status = "WITHIN BUDGET" if total <= budget else "OVER BUDGET"
+        print(f"\nBudget check ({check_model}): ${total:.4f} vs ${budget:.4f} cap — {status}")
+        return total <= budget
+    return True
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="agent-cost-guard",
+        description="Estimate and cap AI agent token cost before you run.")
+    parser.add_argument("file", nargs="?", help="Prompt / context file (default: stdin)")
+    parser.add_argument("--text", help="Text to analyse directly")
+    parser.add_argument("--model", help="Model to budget-check (default: cheapest)")
+    parser.add_argument("--budget", type=float,
+                        help="Budget cap in USD; exit code 2 if exceeded")
+    parser.add_argument("--output-tokens", type=int, default=0,
+                        help="Expected output tokens per run")
+    parser.add_argument("--runs", type=int, default=1,
+                        help="Number of agent runs / loop iterations")
+    parser.add_argument("--prices", help="JSON file with your own price table")
+    parser.add_argument("--json", action="store_true", help="Output JSON")
+    parser.add_argument("--version", action="version", version=__version__)
+    args = parser.parse_args(argv)
+
+    if args.text is not None:
+        text = args.text
+    elif args.file:
+        with open(args.file, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    elif not sys.stdin.isatty():
+        text = sys.stdin.read()
+    else:
+        parser.print_help()
+        return 1
+
+    prices = load_prices(args.prices)
+    if args.model and args.model not in prices:
+        print(f"Unknown model '{args.model}'. Known: {', '.join(prices)}",
+              file=sys.stderr)
+        return 1
+
+    result = analyse(text, prices, args.output_tokens, args.runs)
+
+    if args.json:
+        if args.budget is not None:
+            check = args.model or min(result["models"],
+                                       key=lambda n: result["models"][n]["total_usd"])
+            result["budget"] = {
+                "cap_usd": args.budget,
+                "model": check,
+                "total_usd": result["models"][check]["total_usd"],
+                "within_budget": result["models"][check]["total_usd"] <= args.budget,
+            }
+        print(json.dumps(result, indent=2))
+        if args.budget is not None and not result["budget"]["within_budget"]:
+            return 2
+        return 0
+
+    within = print_report(result, budget=args.budget, model=args.model)
+    return 0 if within else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

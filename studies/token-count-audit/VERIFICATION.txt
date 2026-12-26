@@ -1,0 +1,7 @@
+8 tests pass.
+Audit PASS: 960 document/encoding pairs, 78 category summaries, 390 cap summaries; emitted unique token IDs: cl100k_base 3631, o200k_base 4043.
+Two complete runs:
+counts.csv: OK
+summary.csv: OK
+decisions.csv: OK
+No provider API calls; verified static dictionaries cached locally.

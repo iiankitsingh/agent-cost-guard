@@ -144,3 +144,7 @@ other builders find it.
 MIT — see [LICENSE](LICENSE).
 
 Built by Ankit Singh.
+
+## Research: local tokenizer estimate audit
+
+[Token-count audit](studies/token-count-audit/README.md) compares the original heuristic with two pinned local ordinary BPE encodings across 480 synthetic documents. The heuristic undercounted 440/480 in each deliberately constructed corpus, while UTF-8-byte counts bounded ordinary byte-preserving token counts but substantially overestimated. Eight tests and exact independent Mac replay passed. No provider accounting, price, full-message token bound, or actual spending guarantee is claimed.
