@@ -105,6 +105,16 @@ prices as the CLI, fully client-side. The web demo checks the cheapest model; th
 can also select a specific model and load a custom price table.
 
 
+### Use a count from your own tokenizer
+
+If the input token count is already known, no prompt text is needed:
+
+```bash
+python3 agent_cost_guard.py --input-tokens 12000 --output-tokens 800 --runs 50 --model claude-sonnet --budget 2.00
+```
+
+This mode uses the supplied nonnegative integer directly in the same exact budget comparison. It does not read stdin or require a prompt file. `--input-tokens` cannot be combined with a file, `--text`, or `--estimate-mode`. In the browser, select **Caller-supplied token count** and enter the count; the pasted text field is disabled and no compression suggestions are shown while this mode is active. Switching back restores text estimation. The JSON output retains `estimated_input_tokens` for compatibility, identifies `estimate_mode: "provided"` and `input_token_source: "caller-supplied"`, and reports unavailable character/word/line counts as `null`. Counts must be within the JavaScript safe integer range. This tool does not validate your tokenizer's accounting or guarantee provider billing.
+
 ## A note on prices and token counts
 
 The built-in price table contains editable example prices, reviewed

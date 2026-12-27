@@ -11,9 +11,9 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 // Exercise the actual inline demo script, including its rendered budget result,
 // without loading a browser, making a network request, or duplicating its logic.
-function browser(text, runs = 1, budget = 10, outputTokens = 0, estimateMode = "heuristic") {
+function browser(text, runs = 1, budget = 10, outputTokens = 0, estimateMode = "heuristic", inputTokens = 0) {
   const elements = Object.fromEntries(Object.entries({
-    text, runs, budget, outputTokens, estimateMode, stats: "", results: "", suggestions: "",
+    text, runs, budget, outputTokens, estimateMode, inputTokens, stats: "", results: "", suggestions: "",
   }).map(([id, value]) => [id, { value: String(value), innerHTML: "", addEventListener: () => {} }]));
   const context = vm.createContext({
     TextEncoder,
@@ -24,7 +24,10 @@ function browser(text, runs = 1, budget = 10, outputTokens = 0, estimateMode = "
   });
   vm.runInContext(script, context);
   return {
-    tokens: vm.runInContext("estimateTokens(document.getElementById('text').value, document.getElementById('estimateMode').value)", context),
+    tokens: estimateMode === "provided" ? Number(elements.inputTokens.value) : vm.runInContext("estimateTokens(document.getElementById('text').value, document.getElementById('estimateMode').value)", context),
+    suggestions: elements.suggestions.innerHTML,
+    disabled: elements.text.disabled,
+    error: elements.stats.textContent,
     stats: elements.stats.innerHTML,
     results: elements.results.innerHTML,
   };
@@ -110,7 +113,7 @@ test("opt-in bound can reject while default heuristic accepts same input", () =>
 test("actual mode-change handler clears invalid UTF-16 and recovers", () => {
   const callbacks = {};
   const elements = Object.fromEntries(Object.entries({
-    text: "a", runs: 1, budget: 1, outputTokens: 0, estimateMode: "heuristic",
+    text: "a", runs: 1, budget: 1, outputTokens: 0, estimateMode: "heuristic", inputTokens: 0,
     stats: "", results: "", suggestions: "",
   }).map(([id, value]) => [id, {
     value: String(value), innerHTML: "", textContent: "",
@@ -139,6 +142,18 @@ test("actual mode-change handler clears invalid UTF-16 and recovers", () => {
   assert.match(elements.stats.innerHTML, /conservative input-text UTF-8 byte bound/);
   elements.estimateMode.value = "heuristic";
   callbacks["estimateMode:change"]();
+  assert.match(elements.stats.innerHTML, /estimated input tokens/);
+  elements.estimateMode.value = "provided";
+  elements.inputTokens.value = "19";
+  callbacks["estimateMode:change"]();
+  assert.match(elements.stats.innerHTML, /19<\/strong> caller-supplied input tokens/);
+  assert.equal(elements.text.disabled, true);
+  assert.equal(elements.inputTokens.disabled, false);
+  elements.estimateMode.value = "heuristic";
+  callbacks["estimateMode:change"]();
+  assert.equal(elements.text.disabled, false);
+  assert.equal(elements.inputTokens.disabled, true);
+  assert.equal(elements.text.value, "👩‍🔬");
   assert.match(elements.stats.innerHTML, /estimated input tokens/);
 });
 
@@ -177,5 +192,32 @@ test("invalid ordinary budget inputs clear the result rather than accepting them
   for (const [runs, budget, output] of [[0, 1, 0], [1, "-1", 0], [1, "", 0],
     [1.5, 1, 0], [1, 1, -1], [9007199254740992, 1, 0]]) {
     assert.equal(browser("a", runs, budget, output).results, "");
+  }
+});
+
+
+test("caller-supplied counts bypass prompt and agree exactly with CLI budgets", () => {
+  for (const count of [0, 1, 1234, 9007199254740991]) {
+    for (const cap of ["0", "0.0001", "1000"]) {
+      const proc = spawnSync("python3", ["agent_cost_guard.py", "--json", "--input-tokens", String(count),
+        "--output-tokens", "5", "--runs", "3", "--budget", cap], {cwd: root, input: "ignored text", encoding: "utf8"});
+      assert.equal(proc.stderr, "");
+      const result = JSON.parse(proc.stdout);
+      const web = browser("unrelated duplicate\nunrelated duplicate", 3, cap, 5, "provided", count);
+      assert.equal(web.tokens, result.estimated_input_tokens);
+      assert.match(web.stats, /caller-supplied input tokens/);
+      assert.ok(web.disabled);
+      assert.equal(web.suggestions, "");
+      assert.match(web.results, proc.status === 0 ? /WITHIN BUDGET/ : /OVER BUDGET/);
+      assert.ok(web.results.includes("Cheapest total $" + result.budget.total_usd_decimal));
+    }
+  }
+});
+
+test("caller-supplied count rejects invalid and out-of-range values", () => {
+  for (const count of ["", "-1", "1.5", "1e3", "9007199254740992", "NaN"]) {
+    const web = browser("ignored", 1, 1, 0, "provided", count);
+    assert.equal(web.results, "");
+    assert.match(web.error, /nonnegative integer input token count/);
   }
 });
