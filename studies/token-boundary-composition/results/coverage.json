@@ -1,0 +1,15 @@
+{
+  "aggregate_cap_rows": 3900,
+  "aggregate_summary_rows": 390,
+  "corpus_sha256": "0197c3b72f30ec95b6bccf5e190c2eef9b64d0b8fcb1c1ff1f148d7b621e07a9",
+  "empty_separator_archived_matches": 2880,
+  "encodings": 2,
+  "joined_cases": 14400,
+  "original_counts_sha256": "96816d9df0cabbd77bbd54d662ddd66e7e158d73fbbc8439301bab0033eb45de",
+  "synthetic_documents": 480,
+  "tokenizer_version": "0.13.0",
+  "vocabulary_sha256": {
+    "cl100k_base": "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7",
+    "o200k_base": "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
+  }
+}

@@ -200,3 +200,7 @@ Built by Ankit Singh.
 ## Research: local tokenizer estimate audit
 
 [Token-count audit](studies/token-count-audit/README.md) compares the original heuristic with two pinned local ordinary BPE encodings across 480 synthetic documents. The heuristic undercounted 440/480 in each deliberately constructed corpus, while UTF-8-byte counts bounded ordinary byte-preserving token counts but substantially overestimated. Eight tests and exact independent Mac replay passed. No provider accounting, price, full-message token bound, or actual spending guarantee is claimed.
+
+### Follow-up: ordinary token-count composition across boundaries
+
+[Local token-boundary composition audit](studies/token-boundary-composition/README.md) evaluates 14,400 fixed synthetic joined strings against their separate chunk/explicit-separator counts. 70 component sums undercount and 10,146 overcount; 311 cases have equal counts but different token sequences. Exact valid-UTF8 byte lengths compose additively in the tested ordinary encodings. Six tests, alternate literal API/byte oracle and byte-identical replay verified. No model/provider/billing or operational claim, no new corpus/dictionary distribution.
