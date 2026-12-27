@@ -125,6 +125,13 @@ The same option is available in the web demo's **Input estimate** selector.
 The existing character/word heuristic remains the default. The opt-in mode
 counts UTF-8 bytes of valid Unicode input text, an upper bound only for
 ordinary byte-preserving tokenizers with nonempty token byte sequences.
+In byte mode, CLI files and piped input are decoded as strict UTF-8 and
+retain original CR, LF and CRLF line endings; terminal text encoding
+does not reinterpret piped UTF-8 bytes. The CLI estimates the supplied
+text, not a normalized copy. A browser textarea may normalize line endings
+when text is pasted, so the web demo estimates the textarea value rather
+than the original file bytes. The default heuristic retains its original
+input handling.
 It can overestimate substantially and may reject affordable inputs.
 It does not bound provider-specific message/tool overhead, special token
 handling, output/reasoning, or final billing. Expected output tokens

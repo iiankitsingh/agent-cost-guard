@@ -284,16 +284,27 @@ def main(argv=None):
     if args.text is not None:
         text = args.text
     elif args.file:
-        errors = "strict" if args.estimate_mode == "utf8-bytes" else "replace"
+        byte_mode = args.estimate_mode == "utf8-bytes"
+        errors = "strict" if byte_mode else "replace"
         try:
-            with open(args.file, encoding="utf-8", errors=errors) as f:
+            # Preserve exact valid UTF-8 text in byte mode. The historical
+            # heuristic retains its existing universal-newline behavior.
+            with open(args.file, encoding="utf-8", errors=errors,
+                      newline="" if byte_mode else None) as f:
                 text = f.read()
         except UnicodeDecodeError:
             print("UTF-8 byte bound requires valid UTF-8 input text.", file=sys.stderr)
             return 1
     elif not sys.stdin.isatty():
         try:
-            text = sys.stdin.read()
+            if args.estimate_mode == "utf8-bytes" and hasattr(sys.stdin, "buffer"):
+                # Piped input is UTF-8 bytes, not whatever locale or
+                # PYTHONIOENCODING happens to configure for the text wrapper.
+                text = sys.stdin.buffer.read().decode("utf-8")
+            else:
+                # Preserve the existing heuristic and text-only in-process
+                # streams (e.g. StringIO) used by callers.
+                text = sys.stdin.read()
         except UnicodeDecodeError:
             if args.estimate_mode != "utf8-bytes":
                 raise

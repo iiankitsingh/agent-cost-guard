@@ -6,6 +6,8 @@ import pathlib
 import contextlib
 import io
 import unittest
+import subprocess
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -97,6 +99,50 @@ class TestCLI(unittest.TestCase):
             self.assertIn("valid UTF-8", err.getvalue())
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(main([str(p)]), 0)
+
+    def test_byte_mode_file_stdin_and_direct_preserve_literal_utf8(self):
+        script = pathlib.Path(__file__).resolve().parents[1] / "agent_cost_guard.py"
+        common = [sys.executable, str(script), "--json", "--estimate-mode", "utf8-bytes"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "context.txt"
+            for text in ("", "hello\nworld", "a\r\nb\r\nc\r", "a\rb\rc",
+                         "é漢😀\r\nनवी मुंबई\n", "a\u0301\r\n", "\ufefftext"):
+                raw = text.encode("utf-8")
+                path.write_bytes(raw)
+                results = []
+                for args, data in (([str(path)], None), ([], raw), (["--text", text], None)):
+                    run = subprocess.run(common + args, input=data, capture_output=True)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(run.stderr, b"")
+                    result = json.loads(run.stdout)
+                    self.assertEqual(result["estimated_input_tokens"], len(raw))
+                    self.assertEqual(result["characters"], len(text))
+                    results.append(run.stdout)
+                self.assertEqual(results[0], results[1])
+                self.assertEqual(results[1], results[2])
+
+    def test_byte_mode_stdin_uses_strict_utf8_independent_of_terminal_encoding(self):
+        script = pathlib.Path(__file__).resolve().parents[1] / "agent_cost_guard.py"
+        common = [sys.executable, str(script), "--json", "--estimate-mode", "utf8-bytes"]
+        for encoding in ("utf-8", "latin-1"):
+            env = {**os.environ, "PYTHONIOENCODING": encoding}
+            valid = "é漢".encode()
+            run = subprocess.run(common, input=valid, capture_output=True, env=env)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            result = json.loads(run.stdout)
+            self.assertEqual(result["estimated_input_tokens"], len(valid))
+            self.assertEqual(result["characters"], 2)
+            for bad in (b"\xff", b"\xc3", b"\xed\xa0\x80"):
+                run = subprocess.run(common, input=bad, capture_output=True, env=env)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(run.stdout, b"")
+                self.assertIn(b"valid UTF-8", run.stderr)
+
+    def test_byte_mode_text_only_in_process_stdin(self):
+        text = "é漢\r\n"
+        with patch("sys.stdin", io.StringIO(text)), contextlib.redirect_stdout(io.StringIO()) as stream:
+            self.assertEqual(main(["--json", "--estimate-mode", "utf8-bytes"]), 0)
+        self.assertEqual(json.loads(stream.getvalue())["estimated_input_tokens"], len(text.encode("utf-8")))
 
     def test_exact_custom_price_and_cap(self):
         with tempfile.TemporaryDirectory() as tmp:
