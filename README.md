@@ -10,6 +10,16 @@ Agent runs fail quietly on cost: a bloated system prompt, a 4,000-line tool outp
 
 No dependencies. Works offline. Your prompts never leave your machine.
 
+## Try it in one command
+
+```bash
+git clone https://github.com/iiankitsingh/agent-cost-guard.git && cd agent-cost-guard && python3 agent_cost_guard.py README.md --runs 50 --budget 2.00
+```
+
+Python 3.8+ is the only requirement — nothing to `pip install`. Point it at your own prompt or context file and it estimates the cost before your agent loop spends anything.
+
+## Demo
+
 **▶ Live demo (no install, no sign-up):** https://iiankitsingh.github.io/agent-cost-guard/
 
 ![Agent Cost Guard web demo](docs/screenshot-web-demo.png)
@@ -40,6 +50,19 @@ Budget check (claude-sonnet): $2.4080 vs $2.0000 cap — OVER BUDGET
 Over budget = exit code 2 = your loop never starts. That's the point.
 
 ![Agent Cost Guard CLI](docs/screenshot-cli.png)
+
+## How it compares
+
+| Approach | When you learn the cost | Setup | Your prompt leaves your machine? |
+| --- | --- | --- | --- |
+| Provider bill or usage dashboard | After the runs have happened | Provider account | It was already sent to run |
+| Provider tokenizer or token-counting API | Before a run, exact for that provider | SDK and usually an API key | Depends on the provider |
+| Spreadsheet estimate | Before a run, rough | Manual price upkeep | No |
+| **Agent Cost Guard** | **Before a run — estimate, per-model comparison, and a budget cap that fails with exit code 2** | **Clone and run; zero dependencies** | **No** |
+
+Token counts here are estimates, not a provider tokenizer — use a provider tokenizer when you need exact counts for one model. Agent Cost Guard is for the earlier question: roughly what will this loop cost, and should it be allowed to start at all?
+
+⭐ **If Agent Cost Guard saves you from one surprise agent bill, consider starring the repo** — it helps other builders find it. Issues and pull requests with price-table updates are just as welcome.
 
 ## What it does
 
