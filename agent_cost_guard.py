@@ -174,9 +174,24 @@ def compression_suggestions(text):
     return sorted(suggestions, key=lambda s: -s["tokens_saved"])
 
 
-def analyse(text, prices, expected_output_tokens=0, runs=1, estimate_mode="heuristic"):
-    input_tokens = estimate_tokens(text, mode=estimate_mode)
-    words = len(re.findall(r"\S+", text))
+PROVIDED_COUNT_LIMITATION = (
+    "Caller-supplied count; not measured or checked by this tool. "
+    "Not a billing guarantee."
+)
+
+
+def analyse(text, prices, expected_output_tokens=0, runs=1, estimate_mode="heuristic",
+            provided_input_tokens=None):
+    if provided_input_tokens is not None:
+        if (text is not None or estimate_mode != "heuristic"
+                or type(provided_input_tokens) is not int
+                or not 0 <= provided_input_tokens <= MAX_SAFE_INTEGER):
+            raise ValueError("Provide an integer token count without a text source or estimator override")
+        input_tokens = provided_input_tokens
+        words = None
+    else:
+        input_tokens = estimate_tokens(text, mode=estimate_mode)
+        words = len(re.findall(r"\S+", text))
     models = {}
     for name, p in prices.items():
         per_run = (cost_usd(input_tokens, p["input"])
@@ -191,17 +206,20 @@ def analyse(text, prices, expected_output_tokens=0, runs=1, estimate_mode="heuri
                           else round(per_run * runs, 6)),
         }
     result = {
-        "characters": len(text),
+        "characters": len(text) if text is not None else None,
         "words": words,
-        "lines": text.count("\n") + (1 if text else 0),
+        "lines": text.count("\n") + (1 if text else 0) if text is not None else None,
         "estimated_input_tokens": input_tokens,
         "expected_output_tokens": expected_output_tokens,
         "runs": runs,
         "prices_as_of": PRICES_AS_OF,
         "models": models,
-        "suggestions": compression_suggestions(text),
+        "suggestions": compression_suggestions(text) if text is not None else [],
     }
-    if estimate_mode == "utf8-bytes":
+    if provided_input_tokens is not None:
+        result.update({"estimate_mode": "provided", "input_token_source": "caller-supplied",
+                       "estimate_limitations": PROVIDED_COUNT_LIMITATION})
+    elif estimate_mode == "utf8-bytes":
         result.update({
             "estimate_mode": estimate_mode,
             "estimate_limitations": UTF8_BOUND_LIMITATION,
@@ -224,10 +242,14 @@ def load_prices(path):
 
 
 def print_report(result, budget=None, model=None, decision=None, prices=None):
-    print(f"Characters: {result['characters']:,}")
-    print(f"Words:      {result['words']:,}")
-    print(f"Lines:      {result['lines']:,}")
-    if result.get("estimate_mode") == "utf8-bytes":
+    if result.get("estimate_mode") != "provided":
+        print(f"Characters: {result['characters']:,}")
+        print(f"Words:      {result['words']:,}")
+        print(f"Lines:      {result['lines']:,}")
+    if result.get("estimate_mode") == "provided":
+        print(f"Caller-supplied input tokens: {result['estimated_input_tokens']:,}")
+        print(result["estimate_limitations"])
+    elif result.get("estimate_mode") == "utf8-bytes":
         print(f"Conservative input-text UTF-8 byte bound: {result['estimated_input_tokens']:,}")
         print(result["estimate_limitations"])
     else:
@@ -266,11 +288,13 @@ def main(argv=None):
         description="Estimate and cap AI agent token cost before you run.")
     parser.add_argument("file", nargs="?", help="Prompt / context file (default: stdin)")
     parser.add_argument("--text", help="Text to analyse directly")
+    parser.add_argument("--input-tokens", type=lambda v: integer_count(v, 0),
+                        help="Use a caller-supplied input token count without reading prompt text")
     parser.add_argument("--model", help="Model to budget-check (default: cheapest)")
     parser.add_argument("--budget", type=decimal_amount,
                         help="Budget cap in USD; exit code 2 if exceeded")
     parser.add_argument("--estimate-mode", choices=("heuristic", "utf8-bytes"),
-                        default="heuristic",
+                        default=None,
                         help="Input text estimation: default heuristic, or conservative UTF-8 byte bound (ordinary byte-preserving tokenizers only)")
     parser.add_argument("--output-tokens", type=lambda v: integer_count(v, 0), default=0,
                         help="Expected output tokens per run")
@@ -281,7 +305,12 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
 
-    if args.text is not None:
+    if args.input_tokens is not None and (args.file is not None or args.text is not None or args.estimate_mode is not None):
+        parser.error("--input-tokens cannot be combined with a text source or --estimate-mode")
+    args.estimate_mode = args.estimate_mode or "heuristic"
+    if args.input_tokens is not None:
+        text = None
+    elif args.text is not None:
         text = args.text
     elif args.file:
         byte_mode = args.estimate_mode == "utf8-bytes"
@@ -326,7 +355,7 @@ def main(argv=None):
 
     try:
         result = analyse(text, prices, args.output_tokens, args.runs,
-                         estimate_mode=args.estimate_mode)
+                         estimate_mode=args.estimate_mode, provided_input_tokens=args.input_tokens)
     except UnicodeEncodeError:
         print("UTF-8 byte bound requires valid Unicode input text.", file=sys.stderr)
         return 1

@@ -27,7 +27,9 @@ cost per model, and a budget check — before the agent run burns money.</p>
   <label>Input estimate <select id="estimateMode">
     <option value="heuristic" selected>Character heuristic (default)</option>
     <option value="utf8-bytes">Conservative UTF-8 byte bound</option>
+    <option value="provided">Caller-supplied token count</option>
   </select></label>
+  <label>Known input tokens <input id="inputTokens" type="number" min="0" step="1" value="0" disabled></label>
   <label>Expected output tokens <input id="outputTokens" type="number" value="500" min="0"></label>
   <label>Runs <input id="runs" type="number" value="1" min="1"></label>
   <label>Budget cap (USD) <input id="budget" type="number" value="1.00" min="0" step="0.01"></label>
@@ -161,6 +163,10 @@ function render() {
   const runs = Number(runRaw);
   const budget = Number(budgetRaw);
   const mode = document.getElementById("estimateMode").value;
+  const provided = mode === "provided";
+  const inputField = document.getElementById("inputTokens");
+  inputField.disabled = !provided;
+  document.getElementById("text").disabled = provided;
   let inTok, cap;
   try {
     if (!outRaw.trim() || !runRaw.trim() || !Number.isSafeInteger(outTok) || outTok < 0 ||
@@ -168,7 +174,15 @@ function render() {
       throw new Error("Expected nonnegative integer output tokens and positive integer runs (within the safe integer range).");
     }
     cap = decimalFraction(budgetRaw);
-    inTok = estimateTokens(text, mode);
+    if (provided) {
+      const raw = inputField.value;
+      inTok = Number(raw);
+      if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(inTok) || inTok < 0) {
+        throw new Error("Expected a nonnegative integer input token count within the safe integer range.");
+      }
+    } else {
+      inTok = estimateTokens(text, mode);
+    }
 
   } catch (error) {
     document.getElementById("stats").textContent = error.message;
@@ -179,8 +193,10 @@ function render() {
   const words = wordCount(text);
   const isBound = mode === "utf8-bytes";
 
-  document.getElementById("stats").innerHTML =
-    "<p><strong>" + inTok.toLocaleString() + "</strong> " +
+  document.getElementById("stats").innerHTML = provided
+    ? "<p><strong>" + inTok.toLocaleString() + "</strong> caller-supplied input tokens</p>" +
+      "<p>Caller-supplied count; not measured or checked by this tool. Not a billing guarantee.</p>"
+    : "<p><strong>" + inTok.toLocaleString() + "</strong> " +
     (isBound ? "conservative input-text UTF-8 byte bound" : "estimated input tokens") + " · " +
     characterCount(text).toLocaleString() + " characters · " + words.toLocaleString() + " words</p>" +
     (isBound ? "<p>" + UTF8_BOUND_LIMITATION + "</p>" : "");
@@ -209,12 +225,12 @@ function render() {
   document.getElementById("results").innerHTML =
     "<table><tr><th>Model</th><th>Per run</th><th>Total (" + runs + " runs)</th></tr>" +
     rows + "</table><p class='" + (within ? "within" : "over") + "'>Cheapest total $" +
-    (isBound ? exactTotalText : cheapest.toFixed(4)) + " vs $" +
-    (isBound ? exactCapText : budget.toFixed(2)) + " cap — " +
+    (isBound || provided ? exactTotalText : cheapest.toFixed(4)) + " vs $" +
+    (isBound || provided ? exactCapText : budget.toFixed(2)) + " cap — " +
     (within ? "WITHIN BUDGET" : "OVER BUDGET") + "</p>" +
-    (!isBound ? "<p>Compared unrounded estimates: $" + exactTotalText + " vs $" + exactCapText + "</p>" : "");
+    (!isBound && !provided ? "<p>Compared unrounded estimates: $" + exactTotalText + " vs $" + exactCapText + "</p>" : "");
 
-  const sug = suggestions(text);
+  const sug = provided ? [] : suggestions(text);
   document.getElementById("suggestions").innerHTML = sug.length
     ? "<h3>Compression suggestions</h3><ul><li>" + sug.join("</li><li>") + "</li></ul>"
     : "";

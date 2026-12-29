@@ -199,6 +199,43 @@ class TestCLI(unittest.TestCase):
                     self.assertEqual(main(["--text", "a", "--prices", str(p),
                                            "--output-tokens", "9007199254740991"]), 1)
 
+    def test_explicit_token_count_without_prompt(self):
+        script = pathlib.Path(__file__).resolve().parents[1] / "agent_cost_guard.py"
+        for count in (0, 1, 1234, 9007199254740991):
+            args = [sys.executable, str(script), "--json", "--input-tokens", str(count),
+                    "--output-tokens", "5", "--runs", "3", "--model", "gpt-5-mini",
+                    "--budget", "0.0001"]
+            # Explicit count does not consume or decode stdin, including invalid UTF-8.
+            proc = subprocess.run(args, input=b"\xff", capture_output=True)
+            self.assertIn(proc.returncode, (0, 2), proc.stderr)
+            self.assertEqual(proc.stderr, b"")
+            result = json.loads(proc.stdout)
+            self.assertEqual(result["estimated_input_tokens"], count)
+            self.assertEqual(result["estimate_mode"], "provided")
+            self.assertEqual(result["input_token_source"], "caller-supplied")
+            self.assertTrue(all(result[k] is None for k in ("characters", "lines", "words")))
+            self.assertEqual(result["suggestions"], [])
+            expected = Fraction((count * 25 + 5 * 200) * 3, 100_000_000)
+            self.assertEqual(Fraction(result["budget"]["total_usd_decimal"]), expected)
+            self.assertEqual(proc.returncode, 0 if expected <= Fraction(1,10000) else 2)
+
+    def test_explicit_count_and_conflicting_sources(self):
+        for args in (["--input-tokens", "-1"], ["--input-tokens", "1.5"],
+                     ["--input-tokens", "9007199254740992"],
+                     ["--input-tokens", "1", "--text", "a"],
+                     ["--input-tokens", "1", "file.txt"],
+                     ["--input-tokens", "1", "--estimate-mode", "utf8-bytes"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                main(args)
+            self.assertEqual(error.exception.code, 2)
+
+    def test_explicit_count_report_not_text_estimate(self):
+        with contextlib.redirect_stdout(io.StringIO()) as report:
+            self.assertEqual(main(["--input-tokens", "100", "--budget", "1"]), 0)
+        self.assertIn("Caller-supplied input tokens: 100", report.getvalue())
+        self.assertNotIn("Characters:", report.getvalue())
+        self.assertNotIn("Compression suggestions", report.getvalue())
+
     def test_unknown_model_exit_1(self):
         self.assertEqual(main(["--text", "hi", "--model", "nope"]), 1)
 
